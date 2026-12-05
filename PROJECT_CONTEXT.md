@@ -155,7 +155,7 @@ does not become an assignable agent.
 | Styling | Tailwind CSS + `@tailwindcss/vite` | `4.3.3` |
 | Auth | `@clerk/react` | `6.17.8` |
 | Server state | `@tanstack/react-query` | `5.104.3` |
-| Routing | `react-router-dom` | `7.18.4` |
+| Routing | `react-router-dom` | `7.18.7` |
 | Forms | `react-hook-form` + `@hookform/resolvers` + `zod` | `7.90.0` / `5.9.1` / `4.6.7` |
 | Icons | `lucide-react` | `1.58.0` |
 | Unit tests | Vitest + jsdom + Testing Library | Vite+ `5.0.4` / `27` / `16` |
