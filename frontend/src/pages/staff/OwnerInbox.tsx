@@ -4,17 +4,16 @@ import {
   Flex,
   NativeSelect,
   Portal,
-  SimpleGrid,
   Stack,
   Tabs,
   Text,
   chakra,
 } from '@chakra-ui/react'
-import { CheckCheck, Inbox, Mail, MessageSquare, PenLine, Send, Users } from 'lucide-react'
-import { type ReactNode, useMemo, useState } from 'react'
+import { CheckCheck, Inbox, Mail, PenLine, Send, Users } from 'lucide-react'
+import { type ReactNode, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 
-import { ConversationList, ConversationPanel } from '../../components/StaffConversations.tsx'
+import { ConversationWorkspace } from '../../components/StaffConversations.tsx'
 import { ConfirmDialog } from '../../components/ConfirmDialog.tsx'
 import { EmployeePicker } from '../../components/EmployeePicker.tsx'
 import { MentionBodyEditor } from '../../components/MentionBodyEditor.tsx'
@@ -32,6 +31,7 @@ import {
   useSentMessage,
   useSentMessages,
 } from '../../hooks/useInternalMessages.ts'
+import { useConversationSelection } from '../../hooks/useConversationSelection.ts'
 import { useDebounced } from '../../hooks/useDebounced.ts'
 import { useMe } from '../../hooks/useMe.ts'
 import { useStaffConversations } from '../../hooks/useStaffMessages.ts'
@@ -40,6 +40,7 @@ import { audienceLabels, formatDateTime, formatRelative, roleLabels } from '../.
 import type {
   InternalAudience,
   InternalMessageSummary,
+  StaffConversation,
   StaffConversationListParams,
   User,
 } from '../../lib/types.ts'
@@ -63,16 +64,18 @@ function Select({
   onChange,
   children,
   minW,
+  width = 'auto',
   ariaLabel,
 }: {
   value: string
   onChange: (value: string) => void
   children: ReactNode
   minW?: string
+  width?: string
   ariaLabel: string
 }) {
   return (
-    <NativeSelect.Root size='sm' width='auto' minW={minW}>
+    <NativeSelect.Root size='sm' width={width} minW={minW}>
       <NativeSelect.Field
         value={value}
         onChange={(event) => onChange(event.target.value)}
@@ -96,6 +99,8 @@ function Select({
  */
 export function OwnerInbox() {
   const [searchParams, setSearchParams] = useSearchParams()
+  const [unreadOnly, setUnreadOnly] = useState(false)
+  const [startOpen, setStartOpen] = useState(false)
   const tabParam = searchParams.get('tab')
   const tab: 'inbox' | 'compose' | 'sent' =
     tabParam === 'compose' || tabParam === 'sent' ? tabParam : 'inbox'
@@ -107,11 +112,45 @@ export function OwnerInbox() {
     setSearchParams(next, { replace: true })
   }
 
+  const openStartedConversation = (conversation: StaffConversation) => {
+    const next = new URLSearchParams(searchParams)
+    next.delete('tab')
+    next.set('conversation', conversation.id)
+    setSearchParams(next, { replace: true })
+  }
+
   return (
     <>
       <PageHeader
         title='Owner inbox'
         description='Internal company messaging. Broadcast to staff, send a direct note, and read what agents and administrators send you.'
+        actions={
+          tab === 'inbox' ? (
+            <>
+              <Button
+                size='sm'
+                bg={palette.ink}
+                color={palette.textOnInk}
+                _hover={{ bg: palette.inkHover }}
+                onClick={() => setStartOpen(true)}
+              >
+                <PenLine size={14} aria-hidden />
+                New message
+              </Button>
+              <Button
+                size='sm'
+                variant={unreadOnly ? 'solid' : 'outline'}
+                bg={unreadOnly ? palette.ink : undefined}
+                color={unreadOnly ? palette.textOnInk : palette.textSecondary}
+                borderColor={palette.border}
+                aria-pressed={unreadOnly}
+                onClick={() => setUnreadOnly((value) => !value)}
+              >
+                Unread only
+              </Button>
+            </>
+          ) : undefined
+        }
       />
 
       <Tabs.Root
@@ -137,7 +176,7 @@ export function OwnerInbox() {
         </Tabs.List>
 
         <Tabs.Content value='inbox'>
-          <InboxSection />
+          <InboxSection unreadOnly={unreadOnly} />
         </Tabs.Content>
         <Tabs.Content value='compose'>
           <ComposeSection onSent={() => setTab('sent')} />
@@ -146,6 +185,12 @@ export function OwnerInbox() {
           <SentSection />
         </Tabs.Content>
       </Tabs.Root>
+
+      <StartConversationDialog
+        open={startOpen}
+        onOpenChange={setStartOpen}
+        onStarted={openStartedConversation}
+      />
     </>
   )
 }
@@ -154,119 +199,55 @@ export function OwnerInbox() {
 /* A. Inbox                                                                    */
 /* -------------------------------------------------------------------------- */
 
-function InboxSection() {
+function InboxSection({ unreadOnly }: { unreadOnly: boolean }) {
   const me = useMe()
-  const [searchParams, setSearchParams] = useSearchParams()
-  const [unreadOnly, setUnreadOnly] = useState(false)
-  const [startOpen, setStartOpen] = useState(false)
-
   const params: StaffConversationListParams = unreadOnly ? { unread_only: true } : {}
 
   const conversations = useStaffConversations(params)
   const items = conversations.data ?? []
-  const requested = searchParams.get('conversation')
-
-  const activeId = useMemo(() => {
-    if (requested && items.some((conversation) => conversation.id === requested)) {
-      return requested
-    }
-    return items[0]?.id
-  }, [requested, items])
-
-  const select = (id: string) => {
-    const next = new URLSearchParams(searchParams)
-    next.set('conversation', id)
-    setSearchParams(next, { replace: true })
-  }
+  const { activeId, select, clear, showConversationOnMobile } = useConversationSelection(items)
 
   const hasFilters = unreadOnly
 
-  return (
-    <Stack gap='6'>
-      <Flex justify='flex-end' gap='2'>
-        <Button
-          size='sm'
-          bg={palette.ink}
-          color={palette.textOnInk}
-          _hover={{ bg: palette.inkHover }}
-          onClick={() => setStartOpen(true)}
-        >
-          <PenLine size={14} aria-hidden />
-          New message
-        </Button>
-        <Button
-          size='sm'
-          variant={unreadOnly ? 'solid' : 'outline'}
-          bg={unreadOnly ? palette.ink : undefined}
-          color={unreadOnly ? palette.textOnInk : palette.textSecondary}
-          borderColor={palette.border}
-          aria-pressed={unreadOnly}
-          onClick={() => setUnreadOnly((value) => !value)}
-        >
-          Unread only
-        </Button>
-      </Flex>
+  if (conversations.isPending) return <LoadingState label='Loading messages…' />
 
-      {conversations.isPending ? (
-        <LoadingState label='Loading messages…' />
-      ) : conversations.isError ? (
-        <ErrorState
-          title='Could not load messages'
-          description={errorMessage(conversations.error)}
-          onRetry={() => void conversations.refetch()}
-        />
-      ) : items.length === 0 ? (
-        <EmptyState
-          icon={Mail}
-          title={hasFilters ? 'No messages match these filters' : 'No messages yet'}
-          description={
-            hasFilters
-              ? 'Try a different sender or clear the filters.'
-              : 'When an agent or administrator messages you, it appears here.'
-          }
-        />
-      ) : (
-        <SimpleGrid columns={{ base: 1, lg: 3 }} gap='6' alignItems='start'>
-          <BoxGridLeft>
-            <ConversationList
-              conversations={items}
-              activeId={activeId}
-              onSelect={select}
-              title='Messages received'
-            />
-          </BoxGridLeft>
-
-          <chakra.div gridColumn={{ lg: 'span 2' }} minW='0'>
-            {activeId ? (
-              <ConversationPanel
-                key={activeId}
-                conversationId={activeId}
-                viewerId={me.data?.id ?? ''}
-              />
-            ) : (
-              <EmptyState
-                compact
-                icon={MessageSquare}
-                title='Select a message'
-                description='Choose a sender on the left to read the conversation and reply.'
-              />
-            )}
-          </chakra.div>
-        </SimpleGrid>
-      )}
-
-      <StartConversationDialog
-        open={startOpen}
-        onOpenChange={setStartOpen}
-        onStarted={(conversation) => select(conversation.id)}
+  if (conversations.isError) {
+    return (
+      <ErrorState
+        title='Could not load messages'
+        description={errorMessage(conversations.error)}
+        onRetry={() => void conversations.refetch()}
       />
-    </Stack>
-  )
-}
+    )
+  }
 
-/** Small helper so the conversation list can be the grid's first column. */
-function BoxGridLeft({ children }: { children: ReactNode }) {
-  return <chakra.div gridColumn={{ lg: 'span 1' }}>{children}</chakra.div>
+  if (items.length === 0) {
+    return (
+      <EmptyState
+        icon={Mail}
+        title={hasFilters ? 'No messages match these filters' : 'No messages yet'}
+        description={
+          hasFilters
+            ? 'Try a different sender or clear the filters.'
+            : 'When an agent or administrator messages you, it appears here.'
+        }
+      />
+    )
+  }
+
+  return (
+    <ConversationWorkspace
+      conversations={items}
+      activeId={activeId}
+      onSelect={select}
+      onClear={clear}
+      viewerId={me.data?.id ?? ''}
+      listTitle='Messages received'
+      showConversationOnMobile={showConversationOnMobile}
+      emptyTitle='Select a message'
+      emptyDescription='Choose a sender on the left to read the conversation and reply.'
+    />
+  )
 }
 
 /* -------------------------------------------------------------------------- */
@@ -359,70 +340,74 @@ function ComposeSection({ onSent }: { onSent: () => void }) {
           description='Send an internal message to everyone, all agents, all administrators, or one employee.'
         />
 
-        <FormStack>
-          <FormField label='Recipients' required>
-            <Select
-              value={audience}
-              onChange={(value) => {
-                setAudience(value as InternalAudience)
-                setErrors((prev) => ({ ...prev, recipient: undefined }))
-              }}
-              ariaLabel='Message recipients'
-            >
-              <option value='everyone'>Everyone (all staff, excluding customers)</option>
-              <option value='agents'>All agents</option>
-              <option value='admins'>All administrators</option>
-              <option value='individual'>One employee</option>
-            </Select>
-          </FormField>
-
-          {audience === 'individual' ? (
-            <FormField label='Employee' error={errors.recipient} required>
-              <EmployeePicker value={recipient} onChange={setRecipient} />
+        <Stack gap='6' maxW='3xl' w='full'>
+          <FormStack>
+            <FormField label='Recipients' required>
+              <Select
+                value={audience}
+                onChange={(value) => {
+                  setAudience(value as InternalAudience)
+                  setErrors((prev) => ({ ...prev, recipient: undefined }))
+                }}
+                width='full'
+                ariaLabel='Message recipients'
+              >
+                <option value='everyone'>Everyone (all staff, excluding customers)</option>
+                <option value='agents'>All agents</option>
+                <option value='admins'>All administrators</option>
+                <option value='individual'>One employee</option>
+              </Select>
             </FormField>
-          ) : (
-            <Surface px='4' py='3' bg={palette.surfaceMuted}>
-              <Text fontSize='xs' color={palette.textSecondary}>
-                {recipientCount} recipient{recipientCount === 1 ? '' : 's'} will receive this
-                message. Customers are never included.
-              </Text>
-            </Surface>
-          )}
 
-          <FormField label='Subject' htmlFor='compose-subject' error={errors.subject} required>
-            <TextInput
-              id='compose-subject'
-              maxLength={180}
-              value={subject}
-              onChange={(event) => setSubject(event.target.value)}
-              placeholder='What is this about?'
-            />
-          </FormField>
+            {audience === 'individual' ? (
+              <FormField label='Employee' error={errors.recipient} required>
+                <EmployeePicker value={recipient} onChange={setRecipient} />
+              </FormField>
+            ) : (
+              <Surface px='4' py='3' bg={palette.surfaceMuted}>
+                <Text fontSize='xs' color={palette.textSecondary}>
+                  {recipientCount} recipient{recipientCount === 1 ? '' : 's'} will receive this
+                  message. Customers are never included.
+                </Text>
+              </Surface>
+            )}
 
-          <FormField label='Message' htmlFor='compose-body' error={errors.body} required>
-            <MentionBodyEditor
-              id='compose-body'
-              value={body}
-              onChange={setBody}
-              onMentionsChange={setMentionedUserIds}
-              placeholder='Write your message… Type @ to mention a teammate.'
-            />
-          </FormField>
-        </FormStack>
+            <FormField label='Subject' htmlFor='compose-subject' error={errors.subject} required>
+              <TextInput
+                id='compose-subject'
+                maxLength={180}
+                value={subject}
+                onChange={(event) => setSubject(event.target.value)}
+                placeholder='What is this about?'
+              />
+            </FormField>
 
-        <Flex justify='flex-end' gap='3'>
-          <Button
-            size='sm'
-            bg={palette.ink}
-            color={palette.textOnInk}
-            _hover={{ bg: palette.inkHover }}
-            onClick={startReview}
-            disabled={compose.isPending}
-          >
-            <Send size={14} aria-hidden />
-            Review &amp; send
-          </Button>
-        </Flex>
+            <FormField label='Message' htmlFor='compose-body' error={errors.body} required>
+              <MentionBodyEditor
+                id='compose-body'
+                value={body}
+                onChange={setBody}
+                onMentionsChange={setMentionedUserIds}
+                placeholder='Write your message… Type @ to mention a teammate.'
+                rows={8}
+              />
+            </FormField>
+          </FormStack>
+
+          <Flex justify='flex-end' gap='3'>
+            <Button
+              size='sm'
+              bg={palette.ink}
+              color={palette.textOnInk}
+              _hover={{ bg: palette.inkHover }}
+              onClick={startReview}
+              disabled={compose.isPending}
+            >
+              <Send size={14} aria-hidden />
+              Review &amp; send
+            </Button>
+          </Flex>
+        </Stack>
       </Stack>
 
       <ConfirmDialog

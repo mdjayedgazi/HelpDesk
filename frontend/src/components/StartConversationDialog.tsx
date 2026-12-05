@@ -1,4 +1,4 @@
-import { Button, Dialog, Portal, Stack, Text } from '@chakra-ui/react'
+import { Button, chakra, Dialog, Portal, Stack, Text } from '@chakra-ui/react'
 import { useState } from 'react'
 
 import { FormField, TextInput } from './FormField.tsx'
@@ -59,7 +59,11 @@ export function StartConversationDialog({
   }
 
   return (
-    <Dialog.Root open={open} onOpenChange={(details) => onOpenChange(details.open)}>
+    <Dialog.Root
+      open={open}
+      onOpenChange={(details) => onOpenChange(details.open)}
+      scrollBehavior='inside'
+    >
       <Portal>
         <Dialog.Backdrop bg={palette.overlay} />
         <Dialog.Positioner>
@@ -71,17 +75,31 @@ export function StartConversationDialog({
             maxW='lg'
             boxShadow={palette.shadowLg}
           >
-            <form onSubmit={submit} noValidate>
-              <Dialog.Header px='6' pt='6' pb='2'>
+            <chakra.form
+              onSubmit={submit}
+              noValidate
+              display='flex'
+              flexDirection='column'
+              flex='1'
+              minH='0'
+            >
+              <Dialog.Header
+                px='6'
+                pt='6'
+                pb='2'
+                flexDirection='column'
+                alignItems='flex-start'
+                gap='2'
+              >
                 <Dialog.Title fontSize='md' fontWeight='medium' color={palette.text}>
                   New message
                 </Dialog.Title>
-                <Text fontSize='xs' color={palette.textMuted} pt='2'>
+                <Text fontSize='xs' color={palette.textMuted} lineHeight='1.5'>
                   Pick any teammate. If you already have a thread together, it opens instead of
                   creating a duplicate.
                 </Text>
               </Dialog.Header>
-              <Dialog.Body px='6' py='4'>
+              <Dialog.Body px='6' py='4' minH='0'>
                 <Stack gap='4'>
                   <FormField label='Teammate' htmlFor='conversation-recipient' required>
                     <StaffConversationPicker value={recipientId} onChange={setRecipientId} />
@@ -123,7 +141,7 @@ export function StartConversationDialog({
                   Start conversation
                 </Button>
               </Dialog.Footer>
-            </form>
+            </chakra.form>
           </Dialog.Content>
         </Dialog.Positioner>
       </Portal>

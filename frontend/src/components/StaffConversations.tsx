@@ -1,5 +1,5 @@
-import { Box, Center, Flex, Stack, Text, chakra } from '@chakra-ui/react'
-import { MessageSquare } from 'lucide-react'
+import { Box, Button, Center, Flex, SimpleGrid, Stack, Text, chakra } from '@chakra-ui/react'
+import { ArrowLeft, MessageSquare } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 
 import { useMe } from '../hooks/useMe.ts'
@@ -70,6 +70,79 @@ export function ConversationList({
   )
 }
 
+/**
+ * The shared list-or-conversation workspace used by the Owner inbox and the
+ * agent/admin team messages page.
+ *
+ * Wide screens keep the split pane. Below `lg` the list and one conversation
+ * are shown one at a time, driven by the `conversation` URL parameter, so the
+ * composer stays at the bottom of the viewport instead of after a long page of
+ * messages.
+ */
+export function ConversationWorkspace({
+  conversations,
+  activeId,
+  onSelect,
+  onClear,
+  viewerId,
+  listTitle,
+  showConversationOnMobile,
+  emptyTitle = 'Select a conversation',
+  emptyDescription = 'Choose a thread on the left to read and reply.',
+}: {
+  conversations: StaffConversation[]
+  activeId: string | undefined
+  onSelect: (id: string) => void
+  onClear: () => void
+  viewerId: string
+  listTitle: string
+  showConversationOnMobile: boolean
+  emptyTitle?: string
+  emptyDescription?: string
+}) {
+  return (
+    <SimpleGrid columns={{ base: 1, lg: 3 }} gap='6' alignItems='start'>
+      <Box display={{ base: showConversationOnMobile ? 'none' : 'block', lg: 'block' }} minW='0'>
+        <ConversationList
+          conversations={conversations}
+          activeId={activeId}
+          onSelect={onSelect}
+          title={listTitle}
+        />
+      </Box>
+
+      <Stack
+        gridColumn={{ lg: 'span 2' }}
+        minW='0'
+        display={{ base: showConversationOnMobile ? 'flex' : 'none', lg: 'flex' }}
+      >
+        <Button
+          size='sm'
+          variant='ghost'
+          alignSelf='flex-start'
+          px='2'
+          color={palette.textSecondary}
+          display={{ base: 'inline-flex', lg: 'none' }}
+          onClick={onClear}
+        >
+          <ArrowLeft size={16} aria-hidden />
+          Conversations
+        </Button>
+        {activeId ? (
+          <ConversationPanel key={activeId} conversationId={activeId} viewerId={viewerId} />
+        ) : (
+          <EmptyState
+            compact
+            icon={MessageSquare}
+            title={emptyTitle}
+            description={emptyDescription}
+          />
+        )}
+      </Stack>
+    </SimpleGrid>
+  )
+}
+
 function ConversationRow({
   conversation,
   selected,
@@ -131,7 +204,9 @@ function ConversationRow({
           </Flex>
 
           {conversation.counterpart_role ? (
-            <RoleBadge role={conversation.counterpart_role} />
+            <Box alignSelf='flex-start'>
+              <RoleBadge role={conversation.counterpart_role} />
+            </Box>
           ) : null}
 
           <Flex align='center' gap='2' justify='space-between'>
@@ -162,6 +237,7 @@ export function ConversationPanel({
   const lastMarked = useRef<string | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const pane = useViewportBoundHeight<HTMLDivElement>(true, {
+    minWidth: 0,
     measureKey: detail.data?.conversation.id,
   })
 
@@ -182,7 +258,7 @@ export function ConversationPanel({
   useEffect(() => {
     const node = scrollRef.current
     if (node) node.scrollTop = node.scrollHeight
-  }, [messageCount])
+  }, [messageCount, pane.height])
 
   if (detail.isPending) return <LoadingState label='Loading conversation…' minHeight='40vh' />
 
@@ -223,24 +299,27 @@ export function ConversationPanel({
   return (
     <Surface
       ref={pane.ref}
-      p={{ base: '5', md: '6' }}
+      px={{ base: '4', md: '5' }}
+      pt='4'
+      pb='2'
       display='flex'
       flexDirection='column'
-      maxH={pane.height ? `${pane.height}px` : undefined}
+      height={pane.height ? `${pane.height}px` : undefined}
+      minH={{ lg: '25rem' }}
     >
-      <Stack gap='5' flex='1' minH='0'>
-        <Stack gap='1' flexShrink={0}>
-          <Text fontSize='md' fontWeight='medium' color={palette.text}>
+      <Stack gap='2' flex='1' minH='0'>
+        <Flex align='baseline' gap='2' minW='0' flexShrink={0}>
+          <Text fontSize='sm' fontWeight='medium' color={palette.text} flexShrink={0}>
             {counterpart}
           </Text>
-          <Text fontSize='xs' color={palette.textMuted}>
+          <Text fontSize='xs' color={palette.textMuted} flex='1' truncate>
             {conversation.subject} · Started {formatDateTime(conversation.created_at)}
           </Text>
-        </Stack>
+        </Flex>
 
         {/* The thread is the only scrolling region inside the panel, so a long
             conversation never pushes the composer out of view. */}
-        <Box ref={scrollRef} flex='1' minH='0' overflowY={{ base: 'visible', lg: 'auto' }} pr={{ lg: '1' }}>
+        <Box ref={scrollRef} flex='1' minH='0' overflowY='auto' pr='1'>
           {messages.length === 0 ? (
             <EmptyState
               compact
@@ -297,7 +376,7 @@ export function ConversationPanel({
           flexShrink={0}
           borderTopWidth='1px'
           borderColor={palette.borderSubtle}
-          pt='4'
+          pt='2'
         >
           <StaffMentionComposer
             onSubmit={submit}

@@ -247,9 +247,9 @@ export function StaffMentionComposer({
               resize='none'
               flex='1'
               minW='0'
-              minH='0'
+              minH='11'
               px='1'
-              py='1.5'
+              py='2.5'
               borderWidth='0'
               bg='transparent'
               _hover={{ borderColor: 'transparent' }}
@@ -272,6 +272,8 @@ export function StaffMentionComposer({
               type='submit'
               size='sm'
               flexShrink={0}
+              minH='11'
+              minW='11'
               disabled={isPending || !body.trim()}
               aria-label={submitLabel}
               title={submitLabel}
@@ -366,7 +368,7 @@ export function StaffMentionComposer({
 
         <Flex align='center' justify='space-between' gap='3' px='1' minW='0'>
           <Text
-            fontSize='2xs'
+            fontSize='xs'
             color={error ? palette.semantic.danger : palette.textMuted}
             role={error ? 'alert' : undefined}
             truncate
@@ -380,7 +382,7 @@ export function StaffMentionComposer({
               </>
             )}
           </Text>
-          <Text fontSize='2xs' color={palette.textFaint} whiteSpace='nowrap' flexShrink={0}>
+          <Text fontSize='xs' color={palette.textFaint} whiteSpace='nowrap' flexShrink={0}>
             {body.trim().length}/{maxLength}
           </Text>
         </Flex>

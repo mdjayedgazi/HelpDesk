@@ -115,13 +115,14 @@ export function MentionBodyEditor({
   const chips = [...selected.values()].filter((user) => value.includes(`@${user.username}`))
 
   return (
-    <Stack gap='2'>
+    <Stack gap='2' w='full'>
       <Box position='relative'>
         <TextAreaInput
           id={id}
           ref={textareaRef}
           value={value}
           rows={rows}
+          resize='vertical'
           maxLength={maxLength}
           placeholder={placeholder}
           aria-label={ariaLabel}

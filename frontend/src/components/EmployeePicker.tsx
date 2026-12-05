@@ -47,6 +47,7 @@ export function EmployeePicker({
       <Flex
         align='center'
         gap='3'
+        w='full'
         borderWidth='1px'
         borderColor={palette.border}
         borderRadius='l2'
@@ -86,7 +87,7 @@ export function EmployeePicker({
   }
 
   return (
-    <Stack gap='2'>
+    <Stack gap='2' w='full'>
       <Box position='relative'>
         <Box
           position='absolute'
