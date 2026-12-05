@@ -30,6 +30,11 @@ The seeder now anchors to the moment it runs. Determinism is preserved by
 deriving every offset from that anchor with a fixed RNG seed
 (`RNG_SEED = 20261019`).
 
+Because the window is rolling, even a correctly anchored dataset ages out after
+two weeks. That is a *data* lifecycle problem, not an analytics bug: the rows are
+all present, but none is recent. `--refresh-timestamps` re-anchors an existing
+dataset without inserting or deleting anything (see §6.1).
+
 ### 1.2 Users
 
 | Size | Owner | Admin | Agent | Customer | Total | Inactive |
@@ -135,6 +140,10 @@ uv run python -m app.commands.seed_demo_data --size 100
 
 # 3. Re-read what is stored, without inserting.
 uv run python -m app.commands.seed_demo_data --verify --json
+
+# 4. Re-anchor an existing dataset to now (repairs a stale Ticket volume trend).
+HELPDESK_DEMO_SEED_CONFIRM='HD-DEMO-20261019 @ <host>/neondb' \
+uv run python -m app.commands.seed_demo_data --refresh-timestamps
 ```
 
 Options:
@@ -144,6 +153,7 @@ Options:
 | `--size {50,100}` | Users to target (default 100) |
 | `--dry-run` | Print the plan; no DB connection, no writes |
 | `--verify`, `--verify-only` | Report current counts; inserts nothing |
+| `--refresh-timestamps` | Re-anchor an existing demo dataset to now (no inserts/deletes) |
 | `--confirm-production` | Acknowledge the target declares `ENVIRONMENT=production` (still requires the token) |
 | `--json` | Machine-readable output |
 | `--confirm TOKEN` | Same as the confirmation env var |
@@ -204,6 +214,36 @@ second run: users 0,  tickets 0,   comments 0,   ... notifications 0
 
 If a row exists with the same username/email but a **different** id (a real
 collision), the seeder records a conflict and refuses rather than overwriting.
+
+### 6.1 Keeping the rolling window populated
+
+The analytics endpoint derives its 14-day window from `datetime.now(UTC)`, so a
+dataset seeded weeks ago eventually has **zero** tickets inside it: the all-time
+status and priority totals stay populated while *Ticket volume* shows
+"No ticket activity in this window". This is data ageing, not a broken query —
+direct SQL still returns every row, just with older timestamps.
+
+`--verify` now reports `demo_tickets_created_in_window` and the newest demo ticket
+date, and prints a warning when the window is empty.
+
+`--refresh-timestamps` repairs a stale dataset. It shifts every demo-namespace
+timestamp by one uniform delta (`new anchor - previous anchor`), so creation
+order, assignment and resolution order, read states, aging and "created today"
+are preserved exactly. It inserts and deletes nothing, never touches the Owner or
+any row outside the namespace, and refuses when the demo dataset is absent.
+Running it twice with the same anchor is a no-op; each CLI run re-anchors to its
+own start time.
+
+```bash
+# Detect staleness (read-only).
+HELPDESK_DEMO_SEED_CONFIRM='HD-DEMO-20261019 @ <host>/neondb' \
+uv run python -m app.commands.seed_demo_data --verify
+
+# Repair it (timestamps only; all other gates still apply).
+HELPDESK_DEMO_SEED_CONFIRM='HD-DEMO-20261019 @ <host>/neondb' \
+uv run python -m app.commands.seed_demo_data --refresh-timestamps
+```
+
 
 ---
 

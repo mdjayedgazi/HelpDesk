@@ -146,6 +146,49 @@ describe('AdminDashboard', () => {
     expect(screen.queryByText('Needs attention')).not.toBeInTheDocument()
   })
 
+  it('shows a loading state distinct from empty and error', () => {
+    useSupportAnalyticsMock.mockReturnValue({
+      isPending: true,
+      isError: false,
+      error: null,
+      data: undefined,
+      refetch: vi.fn(),
+    })
+
+    renderPage(<AdminDashboard />)
+
+    expect(screen.getByText('Loading support analytics…')).toBeInTheDocument()
+    expect(screen.queryByText('No ticket activity in this window')).not.toBeInTheDocument()
+    expect(screen.queryByText('Could not load dashboard')).not.toBeInTheDocument()
+  })
+
+  it('shows the empty trend state when the window has no activity', () => {
+    const quiet = buildAnalytics()
+    // Totals stay populated (the demo-data failure mode); only the daily
+    // window is empty, so the empty state must be scoped to the trend card.
+    quiet.daily = quiet.daily.map((point) => ({
+      ...point,
+      created: 0,
+      resolved: 0,
+    }))
+
+    useSupportAnalyticsMock.mockReturnValue({
+      isPending: false,
+      isError: false,
+      error: null,
+      data: quiet,
+      refetch: vi.fn(),
+    })
+
+    renderPage(<AdminDashboard />)
+
+    expect(screen.getByText('No ticket activity in this window')).toBeInTheDocument()
+    expect(screen.getByText('Ticket volume')).toBeInTheDocument()
+    // The rest of the dashboard still renders the real all-time totals.
+    expect(screen.getAllByText('42').length).toBeGreaterThan(0)
+    expect(screen.queryByText('Hover a day for exact counts')).not.toBeInTheDocument()
+  })
+
   it('shows the owner variant heading and inbox action', () => {
     useSupportAnalyticsMock.mockReturnValue({
       isPending: false,

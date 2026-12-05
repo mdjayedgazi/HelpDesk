@@ -106,6 +106,53 @@ async def test_analytics_aging_and_unassigned_grace(
 
 
 @pytest.mark.asyncio
+async def test_analytics_window_is_rolling_and_excludes_older_activity(
+    client, make_user, make_ticket, session_factory
+):
+    """The trend must reflect the last 14 days, not all-time totals.
+
+    Regression guard for the demo-data failure: 300 tickets existed, but every
+    one predated the rolling window, so the daily series was all zeros while the
+    status/priority totals stayed populated.
+    """
+    from app.models.ticket import Ticket
+
+    admin = await make_user(role=Role.ADMIN)
+    customer = await make_user()
+
+    inside = await make_ticket(customer)
+    outside = await make_ticket(customer)
+    resolved_inside = await make_ticket(customer, status=TicketStatus.RESOLVED)
+
+    now = datetime.now(UTC)
+    async with session_factory() as session:
+        recent = await session.get(Ticket, inside.id)
+        assert recent is not None
+        recent.created_at = now - timedelta(days=13) + timedelta(hours=1)
+        session.add(recent)
+
+        old = await session.get(Ticket, outside.id)
+        assert old is not None
+        old.created_at = now - timedelta(days=15)  # outside the window
+        session.add(old)
+
+        resolved = await session.get(Ticket, resolved_inside.id)
+        assert resolved is not None
+        resolved.created_at = now - timedelta(days=20)  # created outside
+        resolved.resolved_at = now - timedelta(days=2)  # resolved inside
+        session.add(resolved)
+        await session.commit()
+
+    response = await client.get(
+        "/api/v1/admin/analytics", headers={"X-Test-User": admin.username}
+    )
+    assert response.status_code == 200
+    daily = response.json()["daily"]
+    assert sum(point["created"] for point in daily) == 1
+    assert sum(point["resolved"] for point in daily) == 1
+
+
+@pytest.mark.asyncio
 async def test_analytics_empty_database(client, make_user):
     admin = await make_user(role=Role.ADMIN)
 

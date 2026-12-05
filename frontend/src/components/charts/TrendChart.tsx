@@ -6,6 +6,7 @@ import { useEntrance } from '../../hooks/useEntrance.ts'
 import { motionVars, stagger } from '../../theme/motion.ts'
 import { palette } from '../../theme/palette.ts'
 import { ChartDataTable } from './ChartCard.tsx'
+import { monotoneCubicPath } from './trendCurve.ts'
 
 /**
  * Ticket-volume trend.
@@ -18,6 +19,9 @@ import { ChartDataTable } from './ChartCard.tsx'
  *
  * - the y axis always starts at zero and is rounded up to a "nice" step;
  * - x labels are real dates, spaced evenly, never interpolated;
+ * - the line is a monotone cubic curve: smooth, but it passes through every
+ *   real point and never overshoots above or below the two values it joins, so
+ *   smoothing can never invent a peak, a trough or a negative count;
  * - a hover band reveals the exact values for one day.
  *
  * On first appearance every series draws itself left-to-right (a normalised
@@ -189,7 +193,7 @@ export function TrendChart({
         x: x(index),
         y: y(point.values[entry.key] ?? 0),
       }))
-      const path = coords.map((c, i) => `${i === 0 ? 'M' : 'L'}${c.x},${c.y}`).join(' ')
+      const path = monotoneCubicPath(coords)
       const area = `${path} L${x(points.length - 1)},${y(0)} L${x(0)},${y(0)} Z`
       return { entry, path, area, coords }
     })
