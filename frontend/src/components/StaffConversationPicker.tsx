@@ -31,7 +31,7 @@ export function StaffConversationPicker({
   const results = data ?? []
 
   return (
-    <Stack gap='2'>
+    <Stack gap='2' w='full'>
       <Box position='relative'>
         <Box
           position='absolute'
@@ -69,7 +69,7 @@ export function StaffConversationPicker({
         borderWidth='1px'
         borderColor={palette.borderSubtle}
         borderRadius='l2'
-        maxH='16rem'
+        maxH='12rem'
         overflowY='auto'
       >
         {isPending ? (

@@ -1,14 +1,13 @@
-import { Box, Button, SimpleGrid, Stack } from '@chakra-ui/react'
-import { ArrowLeft } from 'lucide-react'
-import { Mail, MessageSquare, PenLine } from 'lucide-react'
-import { useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Button, Stack } from '@chakra-ui/react'
+import { Mail, PenLine } from 'lucide-react'
+import { useState } from 'react'
 
 import { ReceivedMessagesPanel } from '../../components/ReceivedMessagesPanel.tsx'
 import { StartConversationDialog } from '../../components/StartConversationDialog.tsx'
-import { ConversationList, ConversationPanel } from '../../components/StaffConversations.tsx'
+import { ConversationWorkspace } from '../../components/StaffConversations.tsx'
 import { PageHeader } from '../../components/PageHeader.tsx'
 import { EmptyState, ErrorState, LoadingState } from '../../components/StateViews.tsx'
+import { useConversationSelection } from '../../hooks/useConversationSelection.ts'
 import { useMe } from '../../hooks/useMe.ts'
 import { useStaffConversations } from '../../hooks/useStaffMessages.ts'
 import { errorMessage } from '../../lib/errors.ts'
@@ -35,35 +34,11 @@ export function MessagesPage() {
 }
 
 function StaffMessagesPage({ viewerId }: { viewerId: string }) {
-  const [searchParams, setSearchParams] = useSearchParams()
   const conversations = useStaffConversations()
   const [startOpen, setStartOpen] = useState(false)
 
   const items = conversations.data ?? []
-  const requested = searchParams.get('conversation')
-
-  const activeId = useMemo(() => {
-    if (requested && items.some((conversation) => conversation.id === requested)) {
-      return requested
-    }
-    return items[0]?.id
-  }, [requested, items])
-
-  const select = (id: string) => {
-    const next = new URLSearchParams(searchParams)
-    next.set('conversation', id)
-    setSearchParams(next, { replace: true })
-  }
-
-  // Mobile single-panel flow: on narrow screens the list and the conversation
-  // are shown one at a time (like a mail app), driven by the `conversation` URL
-  // parameter — no viewport listeners. Desktop keeps the split pane.
-  const clearSelection = () => {
-    const next = new URLSearchParams(searchParams)
-    next.delete('conversation')
-    setSearchParams(next, { replace: true })
-  }
-  const mobileShowConversation = Boolean(requested)
+  const { activeId, select, clear, showConversationOnMobile } = useConversationSelection(items)
 
   return (
     <>
@@ -114,49 +89,15 @@ function StaffMessagesPage({ viewerId }: { viewerId: string }) {
             }
           />
         ) : (
-          <SimpleGrid columns={{ base: 1, lg: 3 }} gap='6' alignItems='start'>
-            <Box display={{ base: mobileShowConversation ? 'none' : 'block', lg: 'block' }} minW='0'>
-              <ConversationList
-                conversations={items}
-                activeId={activeId}
-                onSelect={select}
-                title='Your conversations'
-              />
-            </Box>
-
-            <Stack
-              gridColumn={{ lg: 'span 2' }}
-              minW='0'
-              display={{ base: mobileShowConversation ? 'flex' : 'none', lg: 'flex' }}
-            >
-              <Button
-                size='sm'
-                variant='ghost'
-                alignSelf='flex-start'
-                px='2'
-                color={palette.textSecondary}
-                display={{ base: 'inline-flex', lg: 'none' }}
-                onClick={clearSelection}
-              >
-                <ArrowLeft size={16} aria-hidden />
-                Conversations
-              </Button>
-              {activeId ? (
-                <ConversationPanel
-                  key={activeId}
-                  conversationId={activeId}
-                  viewerId={viewerId}
-                />
-              ) : (
-                <EmptyState
-                  compact
-                  icon={MessageSquare}
-                  title='Select a conversation'
-                  description='Choose a thread on the left to read and reply.'
-                />
-              )}
-            </Stack>
-          </SimpleGrid>
+          <ConversationWorkspace
+            conversations={items}
+            activeId={activeId}
+            onSelect={select}
+            onClear={clear}
+            viewerId={viewerId}
+            listTitle='Your conversations'
+            showConversationOnMobile={showConversationOnMobile}
+          />
         )}
       </Stack>
 

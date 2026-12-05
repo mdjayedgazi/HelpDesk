@@ -199,7 +199,11 @@ function MessageDialog({
   }, [message?.id])
 
   return (
-    <Dialog.Root open={Boolean(message)} onOpenChange={(details) => (details.open ? null : onClose())}>
+    <Dialog.Root
+      open={Boolean(message)}
+      onOpenChange={(details) => (details.open ? null : onClose())}
+      scrollBehavior='inside'
+    >
       <Portal>
         <Dialog.Backdrop bg={palette.overlay} />
         <Dialog.Positioner>
@@ -211,17 +215,24 @@ function MessageDialog({
             maxW='xl'
             boxShadow={palette.shadowLg}
           >
-            <Dialog.Header px='6' pt='6' pb='2'>
+            <Dialog.Header
+              px='6'
+              pt='6'
+              pb='2'
+              flexDirection='column'
+              alignItems='flex-start'
+              gap='2'
+            >
               <Dialog.Title fontSize='md' fontWeight='medium' color={palette.text}>
                 {message?.subject ?? 'Message from the Owner'}
               </Dialog.Title>
               {message ? (
-                <Text fontSize='xs' color={palette.textMuted} pt='2'>
+                <Text fontSize='xs' color={palette.textMuted}>
                   From {message.sender_full_name} · {formatDateTime(message.created_at)}
                 </Text>
               ) : null}
             </Dialog.Header>
-            <Dialog.Body px='6' py='4'>
+            <Dialog.Body px='6' py='4' minH='0'>
               <Text
                 fontSize='sm'
                 color={palette.text}
