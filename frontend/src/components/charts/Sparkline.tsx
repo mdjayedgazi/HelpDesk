@@ -3,6 +3,7 @@ import { useId } from 'react'
 
 import { useEntrance } from '../../hooks/useEntrance.ts'
 import { motionVars } from '../../theme/motion.ts'
+import { monotoneCubicPath } from './trendCurve.ts'
 
 /**
  * A tiny inline trend line for metric cards.
@@ -43,7 +44,7 @@ export function Sparkline({
     x: inset + index * stepX,
     y: inset + plotH - ((value - min) / span) * plotH,
   }))
-  const line = points.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x},${p.y}`).join(' ')
+  const line = monotoneCubicPath(points)
   const area = `${line} L${inset + plotW},${height} L${inset},${height} Z`
 
   return (

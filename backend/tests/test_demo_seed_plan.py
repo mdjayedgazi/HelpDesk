@@ -10,13 +10,16 @@ that changed in the demo-dataset pass:
 * generated timestamps are anchored to the run time, so the 14-day analytics
   window is populated, and are causally ordered;
 * active work is never assigned to an inactive agent;
-* the CLI exposes ``--size`` and ``--dry-run`` and refuses unsupported sizes.
+* the CLI exposes ``--size``, ``--dry-run`` and ``--refresh-timestamps`` and
+  refuses unsupported sizes.
 
-Nothing here touches a database or the network.
+Only the refresh-refusal test opens an in-memory SQLite database; nothing here
+touches PostgreSQL or the network.
 """
 
 import asyncio
 import json
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -282,6 +285,9 @@ async def _empty_counts(*_a, **_k):
         "tickets_by_priority": {},
         "tickets_assigned": 0,
         "tickets_unassigned": 0,
+        "analytics_window_start": "2026-01-01T00:00:00+00:00",
+        "demo_tickets_created_in_window": 0,
+        "latest_demo_ticket_at": None,
         "comments": 0,
         "history": 0,
         "notifications": 0,
@@ -336,3 +342,73 @@ def test_guard_rejects_uploads_outside_tmp():
     repo_dir = str(Path(__file__).resolve().parent)
     with pytest.raises(sd.SeedRefused):
         sd.assert_safe_upload_dir(repo_dir)
+
+
+# --------------------------------------------------------------------------- #
+# Re-anchoring (refresh) surface
+# --------------------------------------------------------------------------- #
+
+
+def test_demo_row_ids_cover_every_seeded_entity_and_are_unique():
+    """The refresh targets exactly the rows the seed writes, by uuid5 id."""
+    ids = sd.demo_row_ids()
+    expected = sd.expected_counts(sd.active_plan())
+
+    assert len(ids["users"][1]) == expected["users_total"] - 1  # Owner excluded
+    assert len(ids["tickets"][1]) == expected["tickets"]
+    assert len(ids["comments"][1]) == expected["comments"]
+    assert len(ids["history"][1]) == expected["history"]
+    assert len(ids["attachments"][1]) == expected["attachments"]
+    assert len(ids["staff_conversations"][1]) == expected["staff_conversations"]
+    assert len(ids["staff_messages"][1]) == expected["staff_messages"]
+    assert len(ids["account_requests"][1]) == expected["account_requests"]
+    # Internal-message notifications are additional to the spec list.
+    assert len(ids["notifications"][1]) >= expected["notifications"]
+
+    for name, (_, row_ids) in ids.items():
+        assert row_ids, f"{name} has no demo ids"
+        assert len(set(row_ids)) == len(row_ids), f"{name} ids are not unique"
+        assert all(isinstance(row_id, uuid.UUID) for row_id in row_ids)
+
+    # Deterministic: a second call produces the same ids.
+    again = sd.demo_row_ids()
+    assert {name: row_ids for name, (_, row_ids) in again.items()} == {
+        name: row_ids for name, (_, row_ids) in ids.items()
+    }
+
+
+@pytest.mark.asyncio
+async def test_refresh_refuses_when_the_demo_dataset_is_absent(session_factory):
+    """Refresh is maintenance for existing rows, never a substitute for seeding."""
+    with pytest.raises(sd.SeedRefused, match="No demo users"):
+        await sd.refresh_timestamps(session_factory=session_factory)
+
+
+def test_refresh_and_verify_are_mutually_exclusive():
+    code = asyncio.run(sd._main(["--refresh-timestamps", "--verify"]))
+    assert code == 2
+
+
+def test_cli_refresh_timestamps_moves_rows_without_inserting(monkeypatch, capsys):
+    monkeypatch.setenv(sd.CONFIRM_ENV, sd.EXPECTED_TOKEN)
+    monkeypatch.setenv("HELPDESK_ENVIRONMENT", "development")
+    monkeypatch.setattr(sd, "assert_neon_target", lambda *_a, **_k: None)
+    monkeypatch.setattr(sd, "assert_safe_upload_dir", lambda _p: Path("/tmp/x"))
+    monkeypatch.setattr(sd, "read_counts", _empty_counts)
+
+    called = {}
+
+    async def _refresh(*, session_factory=None):
+        called["refresh"] = True
+        return {
+            "previous_anchor": "2026-01-01T00:00:00+00:00",
+            "anchor": "2026-01-02T00:00:00+00:00",
+            "shift_seconds": 86_400,
+            "rows": {"tickets": 300},
+        }
+
+    monkeypatch.setattr(sd, "refresh_timestamps", _refresh)
+    code = asyncio.run(sd._main(["--refresh-timestamps"]))
+    assert code == 0
+    assert called.get("refresh") is True
+    assert "re-anchored" in capsys.readouterr().out.lower()

@@ -54,8 +54,12 @@ Usage (from ``backend/`` with the project environment active)::
     uv run python -m app.commands.seed_demo_data --size 100
 
 Add ``--verify-only`` to re-read and report the seeded namespace without
-inserting anything. Add ``--json`` for machine-readable output. See
-``docs/demo-data-seeding.md`` for the full runbook.
+inserting anything. Add ``--refresh-timestamps`` to move an existing demo
+dataset's timeline to the current run (the rolling analytics window is derived
+from ``now``, so a dataset seeded weeks ago ages out of it). The refresh only
+moves existing demo rows in time; it inserts and deletes nothing. Add ``--json``
+for machine-readable output. See ``docs/demo-data-seeding.md`` for the full
+runbook.
 """
 
 from __future__ import annotations
@@ -76,6 +80,7 @@ from pathlib import Path
 from sqlalchemy import func, or_, text
 from sqlmodel import select
 
+from app.core import cache
 from app.core.config import settings
 from app.core.database import async_session
 from app.enums.enums import (
@@ -1447,6 +1452,36 @@ def account_request_specs(users: list[UserSpec]) -> list[dict]:
     return specs
 
 
+def account_request_event_specs(requests: list[dict]) -> list[dict]:
+    """One CREATED event per request, plus a decision event once decided."""
+    specs: list[dict] = []
+    for request in requests:
+        specs.append(
+            {
+                "key": f"{request['key']}_ev_created",
+                "request_key": request["key"],
+                "actor_key": request["created_by_key"],
+                "event_type": "REQUEST_CREATED",
+                "old_value": None,
+                "new_value": {"status": EscalationStatus.PENDING.value},
+                "at": request["at"],
+            }
+        )
+        if request["status"] != EscalationStatus.PENDING:
+            specs.append(
+                {
+                    "key": f"{request['key']}_ev_status",
+                    "request_key": request["key"],
+                    "actor_key": "admin_00",
+                    "event_type": "STATUS_CHANGED",
+                    "old_value": {"status": EscalationStatus.PENDING.value},
+                    "new_value": {"status": request["status"].value},
+                    "at": request["at"] + 120,
+                }
+            )
+    return specs
+
+
 def account_request_comment_specs(requests: list[dict]) -> list[dict]:
     specs: list[dict] = []
     for r in requests:
@@ -2093,32 +2128,7 @@ async def _seed_account_request_children(
         comment_counts.inserted += 1
 
     # One CREATED event plus a decision event for decided requests.
-    specs = account_request_specs(demo_users())
-    events: list[dict] = []
-    for spec in specs:
-        events.append(
-            {
-                "key": f"{spec['key']}_ev_created",
-                "request_key": spec["key"],
-                "actor_key": spec["created_by_key"],
-                "event_type": "REQUEST_CREATED",
-                "old_value": None,
-                "new_value": {"status": EscalationStatus.PENDING.value},
-                "at": spec["at"],
-            }
-        )
-        if spec["status"] != EscalationStatus.PENDING:
-            events.append(
-                {
-                    "key": f"{spec['key']}_ev_status",
-                    "request_key": spec["key"],
-                    "actor_key": "admin_00",
-                    "event_type": "STATUS_CHANGED",
-                    "old_value": {"status": EscalationStatus.PENDING.value},
-                    "new_value": {"status": spec["status"].value},
-                    "at": spec["at"] + 120,
-                }
-            )
+    events = account_request_event_specs(account_request_specs(demo_users()))
     eids = [_uid("request_event", s["key"]) for s in events]
     existing_e = set(
         (
@@ -2353,6 +2363,209 @@ async def seed(upload_root: Path, *, session_factory=None) -> SeedResult:
 
 
 # --------------------------------------------------------------------------- #
+# Re-anchoring an existing demo dataset
+# --------------------------------------------------------------------------- #
+
+# Every timestamped demo table and the columns the seeder writes. A refresh
+# shifts exactly these columns by one delta, so the relative timeline (creation
+# order, resolution order, read states, aging, "created today") is preserved
+# while the whole dataset moves back into the rolling analytics window.
+_DEMO_TIMESTAMP_COLUMNS: dict[type, tuple[str, ...]] = {
+    User: ("created_at", "updated_at"),
+    Ticket: ("created_at", "updated_at", "assigned_at", "resolved_at"),
+    Comment: ("created_at", "updated_at"),
+    TicketHistory: ("created_at",),
+    TicketFeedback: ("created_at",),
+    Attachment: ("created_at",),
+    StaffConversation: ("created_at", "updated_at", "last_message_at"),
+    StaffMessage: ("created_at", "read_at"),
+    AccountManagementRequest: (
+        "created_at",
+        "updated_at",
+        "decided_at",
+        "completed_at",
+    ),
+    AccountRequestComment: ("created_at",),
+    AccountRequestEvent: ("created_at",),
+    InternalMessage: ("created_at",),
+    InternalMessageRecipient: ("created_at", "read_at"),
+    Notification: ("created_at",),
+}
+
+
+def demo_row_ids() -> dict[str, tuple[type, list[uuid.UUID]]]:
+    """Map each seeded entity to the deterministic ids of its demo rows.
+
+    The ids are the same ``uuid5`` values the seed writes, so a refresh can only
+    ever match rows inside the demo namespace. Nothing is looked up by username,
+    title or timestamp.
+    """
+    users = demo_users()
+    tickets = ticket_specs(users)
+    conversations = staff_conversation_specs(users)
+    requests = account_request_specs(users)
+    internal = internal_message_specs(users)
+
+    notification_ids = [
+        _uid("notification", spec["key"])
+        for spec in notification_specs(
+            users,
+            tickets,
+            conversations=conversations,
+            requests=requests,
+        )
+    ]
+    recipient_ids: list[uuid.UUID] = []
+    for spec in internal:
+        for recipient_key in spec["recipient_keys"]:
+            recipient_ids.append(
+                _uid("internal_recipient", f"{spec['key']}:{recipient_key}")
+            )
+            notification_ids.append(
+                _uid("notification", f"internal:{spec['key']}:{recipient_key}")
+            )
+
+    return {
+        "users": (User, [_uid("user", user.key) for user in users]),
+        "tickets": (Ticket, [_uid("ticket", ticket["key"]) for ticket in tickets]),
+        "comments": (
+            Comment,
+            [_uid("comment", spec["key"]) for spec in comment_specs(users, tickets)],
+        ),
+        "history": (
+            TicketHistory,
+            [_uid("history", spec["key"]) for spec in history_specs(users, tickets)],
+        ),
+        "feedback": (
+            TicketFeedback,
+            [_uid("feedback", spec["key"]) for spec in feedback_specs(tickets)],
+        ),
+        "attachments": (
+            Attachment,
+            [_uid("attachment", spec["key"]) for spec in attachment_specs(tickets)],
+        ),
+        "staff_conversations": (
+            StaffConversation,
+            [_uid("conversation", spec["key"]) for spec in conversations],
+        ),
+        "staff_messages": (
+            StaffMessage,
+            [
+                _uid("staff_message", spec["key"])
+                for spec in staff_message_specs(conversations)
+            ],
+        ),
+        "account_requests": (
+            AccountManagementRequest,
+            [_uid("request", spec["key"]) for spec in requests],
+        ),
+        "account_request_comments": (
+            AccountRequestComment,
+            [
+                _uid("request_comment", spec["key"])
+                for spec in account_request_comment_specs(requests)
+            ],
+        ),
+        "account_request_events": (
+            AccountRequestEvent,
+            [
+                _uid("request_event", spec["key"])
+                for spec in account_request_event_specs(requests)
+            ],
+        ),
+        "internal_messages": (
+            InternalMessage,
+            [_uid("internal_message", spec["key"]) for spec in internal],
+        ),
+        "internal_message_recipients": (InternalMessageRecipient, recipient_ids),
+        "notifications": (Notification, notification_ids),
+    }
+
+
+async def refresh_timestamps(session_factory=None) -> dict:
+    """Move an existing demo dataset's timeline to the current run anchor.
+
+    The analytics endpoint derives its rolling window from
+    ``datetime.now(UTC)``. A demo dataset seeded weeks ago therefore ages out of
+    that window even though every row is still present: the all-time status and
+    priority totals stay populated while the *Ticket volume* trend goes to zero.
+
+    This maintenance pass re-anchors the demo namespace to the run time by
+    shifting every demo timestamp by the same delta. Because the shift is
+    uniform, all relative relationships are preserved exactly: creation before
+    assignment/resolution, resolution before its update, read states, aging and
+    "created today".
+
+    It inserts and deletes nothing, only moves existing demo rows in time. It
+    refuses when the demo dataset is absent, and it never touches the Owner or
+    any row outside the demo namespace.
+    """
+    factory = session_factory or async_session
+    plan = active_plan()
+    ids = demo_row_ids()
+
+    async with factory() as session:
+        demo_user_ids = ids["users"][1]
+        previous_anchor = (
+            await session.exec(
+                select(func.min(User.created_at)).where(User.id.in_(demo_user_ids))
+            )
+        ).one()
+        if previous_anchor is None:
+            raise SeedRefused(
+                "No demo users found in the demo namespace. Run the seed first; "
+                "--refresh-timestamps only moves existing rows in time."
+            )
+        # SQLite returns naive datetimes for timezone-aware columns; normalise
+        # only for the subtraction so stored values keep their representation.
+        if previous_anchor.tzinfo is None:
+            previous_anchor = previous_anchor.replace(tzinfo=UTC)
+
+        demo_ticket_ids = ids["tickets"][1]
+        present_tickets = (
+            await session.exec(
+                select(func.count(Ticket.id)).where(Ticket.id.in_(demo_ticket_ids))
+            )
+        ).one()
+        if not present_tickets:
+            raise SeedRefused(
+                "No demo tickets found in the demo namespace. Run the seed first; "
+                "--refresh-timestamps only moves existing rows in time."
+            )
+
+        delta = plan.anchor - previous_anchor
+        rows: dict[str, int] = {}
+        for name, (model, row_ids) in ids.items():
+            if not row_ids:
+                continue
+            found = (
+                await session.exec(select(model).where(model.id.in_(row_ids)))
+            ).all()
+            columns = _DEMO_TIMESTAMP_COLUMNS[model]
+            for row in found:
+                for column in columns:
+                    value = getattr(row, column)
+                    if value is not None:
+                        setattr(row, column, value + delta)
+                session.add(row)
+            rows[name] = len(found)
+
+        await session.commit()
+
+    # A cached analytics payload can outlive the timestamp shift by up to the
+    # TTL, so invalidate it explicitly. The cache is optional; this is a no-op
+    # when it is disabled and never fails the refresh.
+    await cache.invalidate_analytics_cache()
+
+    return {
+        "previous_anchor": previous_anchor.isoformat(),
+        "anchor": plan.anchor.isoformat(),
+        "shift_seconds": int(delta.total_seconds()),
+        "rows": rows,
+    }
+
+
+# --------------------------------------------------------------------------- #
 # Verification / reporting
 # --------------------------------------------------------------------------- #
 
@@ -2397,6 +2610,25 @@ async def read_counts(session_factory=None) -> dict:
                 )
             )
         ).one()
+        # The rolling window the analytics endpoint uses. Reporting it here makes
+        # the "rows exist but the trend is empty" failure self-diagnosing: a
+        # dataset seeded weeks ago has zero demo tickets in this window.
+        window_start = datetime.now(UTC) - timedelta(days=13)
+        demo_ticket_filter = Ticket.created_by_user_id.in_(
+            select(User.id).where(User.username.like("demo\\_%", escape="\\"))
+        )
+        demo_created_in_window = (
+            await session.exec(
+                select(func.count(Ticket.id)).where(
+                    demo_ticket_filter, Ticket.created_at >= window_start
+                )
+            )
+        ).one()
+        latest_demo_ticket = (
+            await session.exec(
+                select(func.max(Ticket.created_at)).where(demo_ticket_filter)
+            )
+        ).one()
         return {
             "users_total": int(total_users or 0),
             "users_by_role": {_label(r): int(c) for r, c in by_role},
@@ -2406,6 +2638,11 @@ async def read_counts(session_factory=None) -> dict:
             "tickets_by_priority": {_label(p): int(c) for p, c in by_priority},
             "tickets_assigned": int(assigned or 0),
             "tickets_unassigned": int(tickets_total or 0) - int(assigned or 0),
+            "analytics_window_start": window_start.isoformat(),
+            "demo_tickets_created_in_window": int(demo_created_in_window or 0),
+            "latest_demo_ticket_at": (
+                latest_demo_ticket.isoformat() if latest_demo_ticket else None
+            ),
             "comments": int(
                 (await session.exec(select(func.count(Comment.id)))).one() or 0
             ),
@@ -2496,6 +2733,25 @@ def _print_counts(counts: dict) -> None:
     print(f"account requests  : {counts['account_requests']}")
     print(f"acct req comments : {counts['account_request_comments']}")
     print(f"acct req events   : {counts['account_request_events']}")
+    print(
+        f"demo tickets in 14d window: {counts['demo_tickets_created_in_window']} "
+        f"(latest {counts['latest_demo_ticket_at']})"
+    )
+    if counts["tickets_total"] and not counts["demo_tickets_created_in_window"]:
+        print(
+            "WARNING: the demo dataset is outside the rolling analytics window; "
+            "the Ticket volume trend will be empty. Run --refresh-timestamps."
+        )
+
+
+def _print_refresh(report: dict) -> None:
+    print(f"\nDemo timeline re-anchored (namespace {MARKER})")
+    print(f"Previous anchor : {report['previous_anchor']}")
+    print(f"New anchor      : {report['anchor']}")
+    print(f"Shift           : {report['shift_seconds']} seconds")
+    print("Rows moved in time (inserted: 0, deleted: 0):")
+    for name, count in report["rows"].items():
+        print(f"  {name:<30} {count:>6}")
 
 
 async def _main(argv: list[str]) -> int:
@@ -2526,6 +2782,16 @@ async def _main(argv: list[str]) -> int:
         dest="verify_only",
         action="store_true",
         help="Report current row counts without inserting anything.",
+    )
+    parser.add_argument(
+        "--refresh-timestamps",
+        dest="refresh_timestamps",
+        action="store_true",
+        help=(
+            "Re-anchor the existing demo timeline to this run's start time so the "
+            "rolling 14-day analytics window is populated again. Inserts and "
+            "deletes nothing; refuses when the demo dataset is absent."
+        ),
     )
     # `--confirm-production` acknowledges the demo deployment's declared
     # production environment. It is an explicit, visible act, but it does NOT
@@ -2558,6 +2824,13 @@ async def _main(argv: list[str]) -> int:
             _print_dry_run(report)
         return 0
 
+    if args.verify_only and args.refresh_timestamps:
+        print(
+            "Use either --verify or --refresh-timestamps, not both.",
+            file=sys.stderr,
+        )
+        return 2
+
     try:
         assert_confirm(args.confirm)
         environ = dict(os.environ)
@@ -2583,6 +2856,26 @@ async def _main(argv: list[str]) -> int:
         counts = await read_counts()
         if args.json:
             print(json.dumps(counts, indent=2))
+        else:
+            _print_counts(counts)
+        return 0
+
+    if args.refresh_timestamps:
+        try:
+            report = await refresh_timestamps()
+        except SeedRefused as exc:
+            print(f"Refresh refused: {exc}", file=sys.stderr)
+            return 2
+        except Exception as exc:  # noqa: BLE001 - operator-facing failure summary
+            print(f"Refresh failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps({"refresh": report}, indent=2))
+        else:
+            _print_refresh(report)
+        counts = await read_counts()
+        if args.json:
+            print(json.dumps({"counts": counts}, indent=2))
         else:
             _print_counts(counts)
         return 0

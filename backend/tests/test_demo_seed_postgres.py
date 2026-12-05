@@ -18,7 +18,7 @@ It runs the real seed module twice, so it also proves idempotency.
 
 import os
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -619,3 +619,113 @@ async def test_seed_users_have_deterministic_unique_ids(seeded, factory):
     assert all(isinstance(i, uuid.UUID) for i in ids)
     # uuid5 of the fixed namespace -> stable across runs.
     assert sd._uid("user", "customer_00") in set(ids)
+
+
+# --------------------------------------------------------------------------- #
+# Re-anchoring a stale demo dataset
+# --------------------------------------------------------------------------- #
+
+
+async def test_refresh_timestamps_repopulates_the_rolling_window(seeded, factory):
+    """Reproduce the stale-demo failure, then prove the refresh repairs it.
+
+    A dataset seeded weeks ago is still fully present but sits outside the
+    analytics endpoint's rolling 14-day window, so the Ticket volume trend is
+    empty while every status/priority total stays populated. ``refresh_timestamps``
+    must move the whole demo timeline back to the run time without inserting or
+    deleting anything.
+    """
+    from app.api.routers.analytics import _compute_analytics
+
+    original_plan = sd.active_plan()
+    now = datetime.now(UTC).replace(microsecond=0)
+    try:
+        # 1. Move the freshly seeded dataset 30 days into the past: this is the
+        #    live failure mode (data present, window empty).
+        sd.use_plan(sd.plan_for(100, anchor=now - timedelta(days=30)))
+        await sd.refresh_timestamps(session_factory=factory)
+
+        stale = await sd.read_counts(session_factory=factory)
+        assert stale["tickets_total"] == 300
+        assert stale["demo_tickets_created_in_window"] == 0
+
+        async with factory() as session:
+            owner_before = (
+                await session.exec(select(User).where(User.role == Role.OWNER))
+            ).one()
+            owner_stamp_before = (owner_before.created_at, owner_before.updated_at)
+            stale_tickets = (await session.exec(select(Ticket))).all()
+            stale_latest = max(t.created_at for t in stale_tickets)
+
+        # 2. Re-anchor to now, which is exactly what the operator command does.
+        sd.use_plan(sd.plan_for(100, anchor=now))
+        report = await sd.refresh_timestamps(session_factory=factory)
+
+        assert report["shift_seconds"] > 29 * 24 * 3600
+        assert report["rows"]["tickets"] == 300
+        assert report["rows"]["users"] == 99  # Owner is never in the namespace
+
+        fresh = await sd.read_counts(session_factory=factory)
+        for key in (
+            "users_total",
+            "tickets_total",
+            "comments",
+            "history",
+            "notifications",
+            "attachments",
+            "staff_conversations",
+            "staff_messages",
+            "account_requests",
+            "account_request_comments",
+            "account_request_events",
+            "feedback",
+            "internal_messages",
+            "internal_message_recipients",
+        ):
+            assert fresh[key] == stale[key], f"{key} changed during refresh"
+        assert fresh["demo_tickets_created_in_window"] > 0
+
+        async with factory() as session:
+            tickets = (await session.exec(select(Ticket))).all()
+            owner_after = (
+                await session.exec(select(User).where(User.role == Role.OWNER))
+            ).one()
+            owner_stamp_after = (owner_after.created_at, owner_after.updated_at)
+
+        # The shift is uniform: every ticket timestamp moved by the same delta.
+        shift = timedelta(seconds=report["shift_seconds"])
+        by_id = {t.id: t for t in stale_tickets}
+        for ticket in tickets:
+            previous = by_id[ticket.id]
+            assert ticket.created_at - previous.created_at == shift
+            # ``updated_at`` carries an ``onupdate`` default; an explicit shift
+            # must win, otherwise the timeline would collapse to "now".
+            assert ticket.updated_at - previous.updated_at == shift
+            if previous.resolved_at is not None:
+                assert ticket.resolved_at - previous.resolved_at == shift
+            if previous.assigned_at is not None:
+                assert ticket.assigned_at - previous.assigned_at == shift
+
+        # Causality survives the shift, and nothing lands after the new anchor.
+        for ticket in tickets:
+            assert ticket.created_at <= ticket.updated_at <= now
+            if ticket.resolved_at is not None:
+                assert ticket.created_at <= ticket.resolved_at <= ticket.updated_at
+            if ticket.assigned_at is not None:
+                assert ticket.created_at <= ticket.assigned_at
+
+        assert max(t.created_at for t in tickets) > stale_latest
+        assert owner_stamp_after == owner_stamp_before
+
+        # 3. The real endpoint computation now returns a populated trend.
+        async with factory() as session:
+            analytics = await _compute_analytics(session)
+        assert sum(point.created for point in analytics.daily) > 0
+        assert sum(point.resolved for point in analytics.daily) > 0
+
+        # 4. Re-running with the same anchor is a no-op (no drift, no new rows).
+        repeat = await sd.refresh_timestamps(session_factory=factory)
+        assert repeat["shift_seconds"] == 0
+        assert repeat["rows"] == report["rows"]
+    finally:
+        sd.use_plan(original_plan)
