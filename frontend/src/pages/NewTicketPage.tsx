@@ -37,6 +37,44 @@ import { palette } from '../theme/palette.ts'
  */
 const PHONE_PATTERN = /^\+?[0-9][0-9\s().-]{3,28}[0-9]$/
 
+/**
+ * Customer-facing category wording. The enum values are unchanged and staff
+ * screens keep using `ticketCategoryLabels`; this map only makes the intake
+ * choices readable for the person raising the ticket.
+ */
+const customerCategoryCopy: Record<TicketCategory, { label: string; description: string }> = {
+  BILLING: {
+    label: 'Billing or payment',
+    description: 'Charges, invoices, refunds or a subscription problem.',
+  },
+  ACCOUNT_ACCESS: {
+    label: "I can't sign in or access my account",
+    description: 'Password, login or a locked account.',
+  },
+  TECHNICAL: {
+    label: "Something isn't working properly",
+    description: 'Errors, slow pages or unexpected behaviour.',
+  },
+  OUTAGE: {
+    label: 'The service is down',
+    description: 'Nothing loads for you or your team.',
+  },
+  BUG: {
+    label: 'I found a bug',
+    description: 'A specific mistake in how the product behaves.',
+  },
+  ACCOUNT_MANAGEMENT: {
+    label: 'Change my account or plan',
+    description: 'Details, users, permissions or your plan.',
+  },
+  OTHER: {
+    label: "I'm not sure / something else",
+    description: 'Our team will choose the right category.',
+  },
+}
+
+const CATEGORY_HELPER = 'Not sure? Choose “I’m not sure / something else”.'
+
 const schema = z.object({
   title: z
     .string()
@@ -44,7 +82,7 @@ const schema = z.object({
     .min(1, 'Give your request a short, clear title')
     .max(180, 'Title must be 180 characters or fewer'),
   category: z.enum([...TICKET_CATEGORIES] as [string, ...string[]], {
-    message: 'Choose the category that fits your request',
+    message: 'Pick the closest option, or “I’m not sure” if none fits.',
   }),
   impact: z.enum([...IMPACT_LEVELS] as [string, ...string[]], {
     message: 'Choose how this is affecting you',
@@ -99,6 +137,14 @@ export function NewTicketPage() {
       contact_phone: '',
     },
   })
+
+  // The chosen category explains itself in plain language; before a choice is
+  // made, the helper points at the catch-all option instead.
+  const selectedCategory = form.watch('category')
+  const categoryHelperText =
+    selectedCategory && selectedCategory in customerCategoryCopy
+      ? customerCategoryCopy[selectedCategory as TicketCategory].description
+      : CATEGORY_HELPER
 
   const onSubmit = form.handleSubmit(async (data) => {
     try {
@@ -277,12 +323,13 @@ export function NewTicketPage() {
                   htmlFor='category'
                   required
                   error={form.formState.errors.category?.message}
+                  helperText={categoryHelperText}
                 >
                   <SelectInput id='category' {...form.register('category')}>
-                    <option value=''>Select a category…</option>
+                    <option value=''>Choose what best describes your problem</option>
                     {TICKET_CATEGORIES.map((category) => (
                       <option key={category} value={category}>
-                        {ticketCategoryLabels[category]}
+                        {customerCategoryCopy[category].label}
                       </option>
                     ))}
                   </SelectInput>

@@ -62,14 +62,44 @@ export const TextAreaInput = forwardRef<HTMLTextAreaElement, React.ComponentProp
   },
 )
 
-export function SelectInput({ children, ...rest }: React.ComponentProps<typeof NativeSelect.Root>) {
+/**
+ * `NativeSelect.Root` is a wrapper `<div>`; only `NativeSelect.Field` is the
+ * real `<select>`. `react-hook-form`'s `register()` returns `ref`, `name`,
+ * `onChange` and `onBlur`, so they must reach the field, not the wrapper, or
+ * the form never receives the chosen value. `disabled` stays on the root
+ * because the wrapper owns the disabled styling.
+ */
+type SelectInputProps = Omit<
+  React.ComponentProps<typeof NativeSelect.Root>,
+  'onChange' | 'onBlur'
+> &
+  Pick<
+    React.ComponentProps<typeof NativeSelect.Field>,
+    'id' | 'name' | 'value' | 'defaultValue' | 'onChange' | 'onBlur'
+  >
+
+export const SelectInput = forwardRef<HTMLSelectElement, SelectInputProps>(function SelectInput(
+  { children, id, name, value, defaultValue, onChange, onBlur, disabled, ...rest },
+  ref,
+) {
   return (
-    <NativeSelect.Root size='sm' {...rest}>
-      <NativeSelect.Field {...inputStyles}>{children}</NativeSelect.Field>
+    <NativeSelect.Root size='sm' disabled={disabled} {...rest}>
+      <NativeSelect.Field
+        ref={ref}
+        id={id}
+        name={name}
+        value={value}
+        defaultValue={defaultValue}
+        onChange={onChange}
+        onBlur={onBlur}
+        {...inputStyles}
+      >
+        {children}
+      </NativeSelect.Field>
       <NativeSelect.Indicator color={palette.textMuted} />
     </NativeSelect.Root>
   )
-}
+})
 
 export function FormStack({ children }: { children: ReactNode }) {
   return <Stack gap='5'>{children}</Stack>
