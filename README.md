@@ -107,8 +107,8 @@ boundary.
   all admins, or one employee; read the sent folder and the replies addressed
   to them.
 - Cannot be demoted or deactivated through the API, and no normal request can
-  create a second Owner. Exactly one Owner exists, enforced by a partial unique
-  index.
+  create a second Owner. At most one Owner can exist, enforced by a partial
+  unique index; the configured Owner is provisioned by the application.
 
 ## Role walkthrough
 
@@ -372,6 +372,19 @@ flowchart TD
 - The live college demo has this feature turned off; the diagram describes the
   standard profile.
 
+### Rate limiting
+
+Selected write endpoints are protected by a Redis-backed fixed-window limiter,
+not by an in-process counter. It is **off by default** and requires
+`RATE_LIMIT_ENABLED=true` plus `RATE_LIMIT_REDIS_URL`; production refuses to
+start if the configured Redis is unreachable.
+A Redis timeout during a request returns `503` rather than allowing the write.
+Authenticated requests are keyed by user id; anonymous requests use the
+resolved client IP, except in the college-demo profile where they share one
+global bucket because Railway's proxy range is not trusted. Limits cover
+ticket creation, comments, uploads, feedback, account requests, staff and Owner
+messages, and notification polling; other reads are not limited.
+
 ## Data model
 
 Sixteen tables. `users` and `tickets` are the spine; everything else hangs off a
@@ -550,6 +563,9 @@ You also need a Clerk application: the backend verifies real session tokens, so
 there is no offline "mock login" for normal development. Use a development
 instance and its test secret and publishable keys.
 
+Full environment-variable reference and production requirements:
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
 ### Backend
 
 ```bash
@@ -606,9 +622,12 @@ The opt-in PostgreSQL suites need a disposable database whose name contains
 `test`, `verify`, `ci`, `demo`, or `disposable`:
 
 ```bash
-HD_TEST_POSTGRES_URL='postgresql+psycopg://verify:verify@127.0.0.1:55432/hdverify' \
-  uv run pytest -q
+HD_TEST_POSTGRES_URL='<disposable-postgres-url>' uv run pytest -q
 ```
+
+See [backend/README.md](backend/README.md) for a copyable disposable-database
+example. The database name must contain `test`, `verify`, `ci`, `demo`, or
+`disposable`, otherwise the PostgreSQL suites refuse to run.
 
 The browser matrix renders the real app through the fixture harness:
 
