@@ -111,7 +111,58 @@ async function main() {
     await context.close()
   }
 
-  // ---- 3. Reduced-motion preference renders without crashing ---------------
+  // ---- 3. Customer can choose a category and submit a new ticket -----------
+  {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } })
+    const page = await context.newPage()
+    const consoleLines = []
+    page.on('console', (msg) => consoleLines.push(msg.text()))
+    page.on('pageerror', (err) => consoleLines.push(String(err)))
+
+    await page.goto(url('/tickets/new', 'customer'), { waitUntil: 'networkidle' })
+    await page.locator('#category').waitFor()
+
+    // The field is a real <select>: `register()` must reach it, not the wrapper.
+    const tagName = await page.locator('#category').evaluate((el) => el.tagName)
+    if (tagName !== 'SELECT') {
+      failures.push(`NEW TICKET: #category is <${tagName.toLowerCase()}>, expected <select>`)
+    }
+
+    for (const width of [360, 390]) {
+      await page.setViewportSize({ width, height: 844 })
+      await page.waitForTimeout(150)
+      const overflow = await page.evaluate(() => ({
+        scroll: document.documentElement.scrollWidth,
+        client: document.documentElement.clientWidth,
+      }))
+      if (overflow.scroll > overflow.client + 1) {
+        failures.push(
+          `OVERFLOW /tickets/new @${width}px: scrollWidth=${overflow.scroll} > clientWidth=${overflow.client}`,
+        )
+      }
+    }
+
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.locator('#title').fill('Cannot sign in')
+    await page.locator('#description').fill('I cannot sign in to my account')
+    await page.locator('#category').selectOption('ACCOUNT_ACCESS')
+    await page.locator('#impact').selectOption('HIGH')
+    await page.getByRole('button', { name: /submit ticket/i }).click()
+    await page.waitForTimeout(800)
+
+    const posted = consoleLines.some((line) => line.includes('POST /api/v1/tickets'))
+    if (!posted) failures.push('NEW TICKET: submitting did not send POST /api/v1/tickets')
+    const bodyText = await page.locator('body').innerText()
+    if (!/request received|ticket #\d+ created/i.test(bodyText)) {
+      failures.push('NEW TICKET: no confirmation after a valid submission')
+    }
+    if (consoleLines.some((line) => /PAGEERROR/.test(line))) {
+      failures.push(`NEW TICKET pageerror: ${consoleLines.find((l) => /PAGEERROR/.test(l))}`)
+    }
+    await context.close()
+  }
+
+  // ---- 4. Reduced-motion preference renders without crashing ---------------
   {
     const context = await browser.newContext({
       viewport: { width: 390, height: 844 },

@@ -120,6 +120,14 @@ const notifications: Notification[] = Array.from({ length: 8 }, (_, index) => ({
 const json = (body: unknown) =>
   new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
 
+/** Mirrors the backend's `PRIORITY_BY_IMPACT` policy. */
+const priorityByImpact = {
+  LOW: 'LOW',
+  MEDIUM: 'NORMAL',
+  HIGH: 'HIGH',
+  CRITICAL: 'URGENT',
+} as const
+
 function ticketPage(url: URL, source: Ticket[]) {
   const page = Math.max(1, Number(url.searchParams.get('page') ?? 1))
   const pageSize = Math.max(1, Number(url.searchParams.get('page_size') ?? 20))
@@ -172,7 +180,38 @@ export function installFixtureFetch() {
     if (path.endsWith('/notifications/unread-count')) return json({ count: 5 })
     if (path.endsWith('/notifications')) return json(notifications)
     if (path.endsWith('/tickets/assigned')) return json(ticketPage(url, tickets.slice(0, 12)))
-    if (path.endsWith('/tickets')) return json(ticketPage(url, tickets))
+    // Single ticket by id (the detail page, including the escalation dialog).
+    const ticketMatch = path.match(/\/tickets\/([^/]+)$/)
+    if (ticketMatch && !path.endsWith('/tickets/assigned')) {
+      const found = tickets.find((t) => t.id === decodeURIComponent(ticketMatch[1]!))
+      return found ? json(found) : new Response('{"detail":"Not found"}', { status: 404 })
+    }
+    if (path.endsWith('/tickets')) {
+      // Creating a ticket: echo a complete Ticket so the confirmation view
+      // (which reads status/priority/category) renders in the harness.
+      if ((init?.method ?? 'GET') === 'POST') {
+        const rawBody = init?.body
+        const input = (typeof rawBody === 'string' ? JSON.parse(rawBody) : {}) as Partial<Ticket> & {
+          impact?: keyof typeof priorityByImpact
+        }
+        return json({
+          id: 't-created',
+          ticket_number: 4822,
+          title: input.title ?? 'New ticket',
+          description: input.description ?? '',
+          status: 'OPEN',
+          priority: input.impact ? priorityByImpact[input.impact] : 'NORMAL',
+          category: input.category ?? 'OTHER',
+          created_by_user_id: 'u-customer',
+          assignee_user_id: null,
+          created_at: '2026-12-06T10:00:00Z',
+          updated_at: '2026-12-06T10:00:00Z',
+          assigned_at: null,
+          resolved_at: null,
+        })
+      }
+      return json(ticketPage(url, tickets))
+    }
     if (path.endsWith('/users')) {
       // Mirror the backend `UserPage` envelope (server-side pagination).
       const page = Math.max(1, Number(url.searchParams.get('page') ?? 1))
