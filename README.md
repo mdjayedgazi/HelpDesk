@@ -10,8 +10,6 @@ shared queue, administrators run the desk, and a single Owner controls accounts.
 | | |
 | --- | --- |
 | **Web** | <https://helpdesk-web-production-d96f8e2b.up.railway.app> |
-| **API** | <https://helpdesk-api-production-1dc9dd39.up.railway.app> (`/health/live`, `/health/ready`) |
-| **API docs** | Disabled in production by design (`/docs` returns 404) |
 
 ![HelpDesk marketing homepage](docs/screenshots/marketing-home.png)
 
